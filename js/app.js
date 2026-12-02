@@ -113,7 +113,7 @@ const sum = (a) => a.reduce((s, x) => s + x, 0);
 /* ================= Хранилище ================= */
 const defaultState = () => ({
   v: 1, onboarded: false,
-  car: { name: 'Моя Октавия', model: 'Škoda Octavia A5 FL', year: 2011, engine: '1.6mpi', gearbox: 'mt5', body: 'Лифтбек', plate: '', vin: '', fuel: 'АИ-95' },
+  car: { name: 'Моя Октавия', model: 'Škoda Octavia A5 FL', year: 2011, engine: '1.6mpi', gearbox: 'mt5', body: 'Лифтбек', plate: '', vin: '', fuel: 'АИ-95', tank: 55 },
   entries: [], mileageLog: [], maint: {}, reminders: DEFAULT_REMINDERS.map(r => ({ ...r })), checks: {}
 });
 let S;
@@ -449,6 +449,176 @@ function entrySub(e) {
   return bits.join(' · ');
 }
 
+/* ================= Бензобак ================= */
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+function lastPpl() { const e = sorted().find(x => x.cat === 'fuel' && ppl(x)); return e ? ppl(e) : 62; }
+function estKmNow() {
+  const p = mileagePoints(); if (!p.length) return { km: null, extrapolated: true };
+  const last = p.reduce((m, x) => x.km > m.km ? x : m, p[0]);
+  const d = Math.max(0, daysBetween(last.date, todayISO()));
+  return { km: Math.round(last.km + kmPerDay() * d), extrapolated: d > 0 };
+}
+function fuelState() {
+  const tank = S.car.tank || 55, cons = avgConsumption() || 9, kpd = kmPerDay(), pp = lastPpl();
+  const after = (e, a) => e.date > a.date || (e.date === a.date && (e.ts || 0) > (a.ts || 0));
+  const fills = S.entries.filter(e => e.cat === 'fuel');
+  let anchor = null;
+  fills.filter(e => e.fullTank).forEach(e => { if (!anchor || after(e, anchor)) anchor = { date: e.date, ts: e.ts || 0, km: e.mileage || null, liters: tank, src: 'fill' }; });
+  if (S.fuelLevel && (!anchor || after(S.fuelLevel, anchor))) anchor = { ...S.fuelLevel, src: 'manual' };
+  const base = { tank, cons, kpd, ppl: pp };
+  if (!anchor) return { ...base, liters: null };
+  const added = sum(fills.filter(e => after(e, anchor)).map(e => e.liters || e.amount / (ppl(e) || pp)));
+  const now = estKmNow();
+  const driven = anchor.km != null && now.km != null ? Math.max(0, now.km - anchor.km) : kpd * Math.max(0, daysBetween(anchor.date, todayISO()));
+  const liters = Math.max(0, Math.min(tank, anchor.liters + added - driven * cons / 100));
+  return { ...base, liters, anchor, estimated: now.extrapolated || anchor.km == null };
+}
+const fuelCalc = (fs, liters) => {
+  const range = liters / fs.cons * 100, toFull = Math.max(0, fs.tank - liters);
+  return { range, days: range / fs.kpd, toFull, toFullCost: toFull * fs.ppl };
+};
+
+const G_L = 2 * Math.PI * 78 * (240 / 360);
+function gaugeSVG(id) {
+  const pt = (deg, r) => { const a = deg * Math.PI / 180; return [100 + r * Math.sin(a), 100 - r * Math.cos(a)]; };
+  let ticks = '';
+  for (let i = 0; i <= 8; i++) {
+    const deg = -120 + 30 * i, major = i % 4 === 0, [x1, y1] = pt(deg, major ? 58 : 62), [x2, y2] = pt(deg, 67);
+    ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="g-tick${major ? ' major' : ''}"/>`;
+  }
+  const [hx, hy] = pt(-120, 78), [fx, fy] = pt(120, 78), [qx, qy] = pt(0, 46);
+  return `<svg viewBox="0 0 200 172" class="gauge" role="img" aria-label="Уровень топлива">
+    <defs>
+      <linearGradient id="gg-${id}" gradientUnits="userSpaceOnUse" x1="25" y1="0" x2="175" y2="0">
+        <stop offset="0" stop-color="var(--bad)"/><stop offset=".3" stop-color="var(--warn)"/><stop offset=".65" stop-color="var(--good)"/><stop offset="1" stop-color="var(--good)"/>
+      </linearGradient>
+      <filter id="gs-${id}" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-opacity=".35"/></filter>
+    </defs>
+    <path d="M${hx.toFixed(2)} ${hy.toFixed(2)} A78 78 0 1 1 ${fx.toFixed(2)} ${fy.toFixed(2)}" class="g-track"/>
+    <path d="M${hx.toFixed(2)} ${hy.toFixed(2)} A78 78 0 1 1 ${fx.toFixed(2)} ${fy.toFixed(2)}" class="g-fill" stroke="url(#gg-${id})" style="stroke-dasharray:${G_L.toFixed(1)};stroke-dashoffset:${G_L.toFixed(1)}"/>
+    ${ticks}
+    <text x="${pt(-120, 46)[0].toFixed(1)}" y="${(pt(-120, 46)[1] + 4).toFixed(1)}" class="g-lbl" text-anchor="middle">E</text>
+    <text x="${pt(120, 46)[0].toFixed(1)}" y="${(pt(120, 46)[1] + 4).toFixed(1)}" class="g-lbl" text-anchor="middle">F</text>
+    <text x="${qx.toFixed(1)}" y="${(qy + 4).toFixed(1)}" class="g-lbl" text-anchor="middle">½</text>
+    <g class="g-needle" filter="url(#gs-${id})"><path d="M100 30 L104.5 100 L95.5 100 Z"/><circle cx="100" cy="100" r="9"/><circle cx="100" cy="100" r="3.5" class="g-hub"/></g>
+    <text x="100" y="146" class="g-val" text-anchor="middle">—</text>
+    <text x="100" y="164" class="g-sub" text-anchor="middle">из ${S.car.tank || 55} л</text>
+  </svg>`;
+}
+function mountGauge(el, { tank, interactive = false, onInput, onCommit }) {
+  el.innerHTML = gaugeSVG(Math.random().toString(36).slice(2, 7));
+  const svg = $('svg', el), needle = $('.g-needle', svg), fill = $('.g-fill', svg), val = $('.g-val', svg);
+  let cur = 0, raf = 0;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const draw = (f) => {
+    cur = f; const c = clamp01(f);
+    needle.setAttribute('transform', `rotate(${(-120 + 240 * Math.max(-0.03, Math.min(1.03, f))).toFixed(2)} 100 100)`);
+    fill.style.strokeDashoffset = (G_L * (1 - c)).toFixed(1);
+    val.textContent = `${Math.round(c * tank)} л`;
+    svg.classList.toggle('low', c * tank <= 8);
+    onInput && onInput(c);
+  };
+  const ease = (k) => { const c1 = 1.4, c3 = c1 + 1; return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); };
+  let stop = () => {};
+  const animateTo = (f, dur = 1100) => new Promise(res => {
+    stop();
+    if (reduce || !dur || document.hidden) { draw(f); return res(); }
+    const f0 = cur, t0 = performance.now(); let done = false;
+    const finish = (silent) => { if (done) return; done = true; cancelAnimationFrame(raf); clearTimeout(fb); if (!silent) draw(f); res(); };
+    const step = (t) => { if (done) return; const k = Math.min(1, (t - t0) / dur); draw(f0 + (f - f0) * ease(k)); if (k < 1) raf = requestAnimationFrame(step); else finish(); };
+    // если вкладка свернута и анимация не идёт — всё равно ставим стрелку на место
+    const fb = setTimeout(() => finish(), dur + 200);
+    stop = () => finish(true);
+    raf = requestAnimationFrame(step);
+  });
+  if (interactive) {
+    svg.classList.add('interactive');
+    const fromEv = (ev) => {
+      const r = svg.getBoundingClientRect(); const sx = 200 / r.width;
+      const dx = (ev.clientX - r.left) * sx - 100, dy = (ev.clientY - r.top) * sx - 100;
+      let deg = Math.atan2(dx, -dy) * 180 / Math.PI;
+      if (deg > 120 || deg < -120) deg = dx < 0 ? -120 : 120;
+      return Math.round(clamp01((deg + 120) / 240) * tank) / tank;
+    };
+    let drag = false;
+    svg.addEventListener('pointerdown', ev => { drag = true; svg.setPointerCapture(ev.pointerId); animateTo(fromEv(ev), 220); });
+    svg.addEventListener('pointermove', ev => { if (drag) { stop(); draw(fromEv(ev)); } });
+    const end = (ev) => { if (!drag) return; drag = false; const f = ev.type === 'pointercancel' ? clamp01(cur) : fromEv(ev); animateTo(f, 180).then(() => onCommit && onCommit(f)); };
+    svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  }
+  return { draw, animateTo, get: () => clamp01(cur) };
+}
+function fuelLine(fs, liters) {
+  const c = fuelCalc(fs, liters);
+  return { range: `≈ ${km(Math.round(c.range / 5) * 5)}`, days: c.days < 1 ? 'меньше дня' : `≈ ${Math.round(c.days)} ${plural(Math.round(c.days), 'день', 'дня', 'дней')}`, c };
+}
+let gaugeIntroDone = false;
+function mountHomeGauge() {
+  const el = $('#home-gauge'); if (!el) return;
+  const fs = fuelState(); const g = mountGauge(el, { tank: fs.tank });
+  if (fs.liters == null) { g.draw(0); return; }
+  const target = fs.liters / fs.tank;
+  if (!gaugeIntroDone) { gaugeIntroDone = true; g.animateTo(1, 700).then(() => g.animateTo(target, 1200)); }
+  else g.animateTo(target, 900);
+}
+
+function openFuel() {
+  const fs = fuelState();
+  let liters = fs.liters ?? fs.tank / 2;
+  const info = () => {
+    const f = fuelLine(fs, liters), c = f.c;
+    return `<div class="fuel-stats">
+      <div><div class="label">Запас хода</div><div class="v num">${f.range}</div></div>
+      <div><div class="label">Хватит на</div><div class="v num">${f.days}</div></div>
+      <div><div class="label">До полного</div><div class="v num">${nf0.format(c.toFull)} л</div><div class="tiny">≈ ${rub(c.toFullCost)}</div></div>
+    </div>
+    ${liters <= 8 ? `<div class="banner low-banner" style="margin-top:12px"><div class="em">⛽️</div><div><b>Пора на заправку!</b><div class="small">На резерве лучше не ездить: насос охлаждается бензином.</div></div></div>` : ''}`;
+  };
+  const tripRes = () => {
+    const d = num($('#fuel-trip')?.value); if (!d) return '<span class="muted small">Введи расстояние — скажу, хватит ли бензина</span>';
+    const need = d * fs.cons / 100, left = liters - need;
+    if (left >= 5) return `<b style="color:var(--good)">✓ Доедешь!</b> <span class="small">Останется ≈ ${nf0.format(left)} л (${km(left / fs.cons * 100)})</span>`;
+    if (left >= 0) return `<b style="color:var(--warn)">На грани.</b> <span class="small">Приедешь почти пустой — лучше заправиться по пути.</span>`;
+    return `<b style="color:var(--bad)">Не хватит.</b> <span class="small">Нужно ещё ≈ ${nf0.format(-left + 5)} л — заправься в дороге.</span>`;
+  };
+  openSheet({
+    title: 'Бензобак',
+    body: `
+      <div class="gauge-big" id="fuel-gauge"></div>
+      <p class="small muted" style="text-align:center;margin:2px 0 12px">${fs.liters == null ? 'Потяни стрелку — покажи, сколько сейчас в баке' : 'Потяни стрелку, если на приборке другое'}</p>
+      <div class="opt-row" style="justify-content:center;margin-bottom:14px">
+        ${[['E', 0], ['¼', .25], ['½', .5], ['¾', .75], ['Полный', 1]].map(([n, f]) => `<button class="opt" data-lvl="${f}">${n}</button>`).join('')}
+      </div>
+      <div id="fuel-info">${info()}</div>
+      <div class="form-label">Доеду?</div>
+      <div class="form-group"><div class="field"><label>Расстояние</label><input inputmode="decimal" id="fuel-trip" placeholder="например, 180"><span class="unit">км</span></div></div>
+      <div class="card glass" id="fuel-trip-res" style="margin-top:-4px">${tripRes()}</div>
+      <button class="btn block" style="margin-top:14px" data-x="fill">${ic('fuel')} Записать заправку</button>
+      <p class="tiny" style="margin:12px 6px">Считаю от последней заправки до полного: расход ${nf1.format(fs.cons)} л/100 км${avgConsumption() ? ' (твой средний)' : ' (примерный, уточнится после пары полных баков)'}, пробег ≈ ${nf0.format(fs.kpd)} км в день${fs.estimated ? ', пробег за последние дни — по прогнозу' : ''}. Бак — ${fs.tank} л.</p>`,
+    onMount(sh) {
+      const infoEl = $('#fuel-info', sh.el);
+      const g = mountGauge($('#fuel-gauge', sh.el), {
+        tank: fs.tank, interactive: true,
+        onInput: (f) => { liters = f * fs.tank; infoEl.innerHTML = info(); const tr = $('#fuel-trip-res', sh.el); if (tr) tr.innerHTML = tripRes(); },
+        onCommit: (f) => saveLevel(f * fs.tank)
+      });
+      const target = liters / fs.tank;
+      g.draw(0); setTimeout(() => g.animateTo(target, 1100), 250);
+      const saveLevel = (L) => {
+        const now = estKmNow();
+        S.fuelLevel = { date: todayISO(), ts: Date.now(), liters: Math.round(L * 10) / 10, km: now.km };
+        save(); render(); toast(`В баке ${Math.round(L)} л — запомнила`);
+      };
+      sh.body.addEventListener('click', ev => {
+        const b = ev.target.closest('button'); if (!b) return;
+        if (b.dataset.lvl != null) { const f = +b.dataset.lvl; haptic(); g.animateTo(f, 900).then(() => saveLevel(f * fs.tank)); }
+        if (b.dataset.x === 'fill') { const c = fuelCalc(fs, liters); openEntryForm({ cat: 'fuel', liters: String(Math.round(c.toFull)), ppl: String(fs.ppl).replace('.', ','), amount: String(Math.round(c.toFull * fs.ppl)), fullTank: true }); }
+      });
+      $('#fuel-trip', sh.el).addEventListener('input', () => { $('#fuel-trip-res', sh.el).innerHTML = tripRes(); });
+    }
+  });
+}
+
 /* ================= Экраны ================= */
 const views = {};
 
@@ -493,6 +663,18 @@ views.home = () => {
       </div>
       <button class="btn ghost block" style="margin-top:10px" data-act="demo">${ic('sparkle')} Показать на примере</button>` : ''}
 
+    ${(() => { const fs = fuelState(); const f = fs.liters != null ? fuelLine(fs, fs.liters) : null; return `
+    <button class="fuel-card glass ${fs.liters != null && fs.liters <= 8 ? 'is-low' : ''}" data-act="fuel">
+      <div class="fg" id="home-gauge"></div>
+      <div class="fuel-info">
+        <div class="label">В бензобаке</div>
+        ${f ? `<div class="big num">≈ ${Math.round(fs.liters)} л</div>
+          <div class="small">хватит на <b>${f.range}</b></div>
+          <div class="small muted">${f.days} езды</div>
+          ${fs.liters <= 8 ? '<div class="low-pill">⛽️ пора заправиться</div>' : `<div class="tiny" style="margin-top:6px">до полного ${nf0.format(f.c.toFull)} л ≈ ${rub(f.c.toFullCost)}</div>`}`
+        : `<div class="big">?</div><div class="small muted">Нажми и покажи стрелкой, сколько сейчас бензина</div>`}
+      </div>
+    </button>`; })()}
     <div class="grid2" style="margin-top:12px">
       <button class="kpi glass" data-act="tab:stats" style="text-align:left">
         <div class="label">${MONTHS[new Date().getMonth()]}</div>
@@ -746,6 +928,7 @@ function render() {
   app.innerHTML = views[UI.tab]();
   $$('#tabbar .tab').forEach(b => b.classList.toggle('active', b.dataset.tab === UI.tab));
   if (UI.tab === 'stats') mountStats();
+  if (UI.tab === 'home') mountHomeGauge();
   lastW = app.clientWidth;
 }
 function go(tab) { UI.tab = tab; render(); window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' }); }
@@ -1183,6 +1366,7 @@ function openSettings() {
         <div class="field"><label>Год</label><input data-c="year" inputmode="numeric" value="${esc(c.year)}"></div>
         <div class="field"><label>Госномер</label><input data-c="plate" value="${esc(c.plate)}" placeholder="А123ВС 61" autocapitalize="characters"></div>
         <div class="field"><label>VIN</label><input data-c="vin" value="${esc(c.vin)}" placeholder="TMB…" autocapitalize="characters"></div>
+        <div class="field"><label>Объём бака</label><input data-c="tank" inputmode="numeric" value="${esc(c.tank || 55)}"><span class="unit">л</span></div>
         <div class="field"><label>Обычно заправляю</label><select data-c="fuel">${catOf('fuel').subs.map(s => `<option ${c.fuel === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
       </div>
       <div class="form-label">Данные</div>
@@ -1219,7 +1403,7 @@ function openSettings() {
   });
 }
 function saveCar(sh) {
-  $$('[data-c]', sh.el).forEach(i => { S.car[i.dataset.c] = i.dataset.c === 'year' ? (parseInt(i.value) || 2011) : i.value.trim(); });
+  $$('[data-c]', sh.el).forEach(i => { S.car[i.dataset.c] = i.dataset.c === 'year' ? (parseInt(i.value) || 2011) : i.dataset.c === 'tank' ? (parseInt(i.value) || 55) : i.value.trim(); });
   if (!S.car.name) S.car.name = 'Моя Октавия';
   save(); render();
 }
@@ -1360,6 +1544,7 @@ const ACTIONS = {
   specs: () => openSpecs(),
   trip: () => openTrip(),
   cat: (v) => openCategory(v),
+  fuel: () => openFuel(),
   month: (v) => { const m = monthsSeries(S.entries, v + '-01').find(x => x.key === v); if (m) openMonth(m); },
   reviews: () => { closeAllSheets(); UI.tab = 'log'; UI.logSeg = 'reviews'; render(); },
   logseg: (v) => { UI.logSeg = v; render(); },
