@@ -50,6 +50,7 @@ const P = {
   check: '<path d="m5 12 5 5 9-10"/>',
   route: '<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"/>',
   heart: '<path d="M12 20s-7-4.4-9-9a4.8 4.8 0 0 1 9-3 4.8 4.8 0 0 1 9 3c-2 4.6-9 9-9 9z"/>',
+  cloud: '<path d="M7 18.5a4.5 4.5 0 0 1-.7-8.95A6 6 0 0 1 17.9 9a4.75 4.75 0 0 1-.4 9.5z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>'
 };
 const ic = (n, cls = '') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${P[n] || P.dots}</svg>`;
@@ -122,7 +123,10 @@ function load() {
   catch { S = defaultState(); }
   S.car = Object.assign(defaultState().car, S.car);
 }
-function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { toast('Не удалось сохранить: память переполнена'); } }
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { toast('Не удалось сохранить: память переполнена'); }
+  if (window.BibikaSync) window.BibikaSync.schedule();
+}
 
 const UI = { tab: 'home', logSeg: 'entries', logCat: 'all', logQ: '', period: '12m', tipTag: 'all' };
 
@@ -642,7 +646,10 @@ views.home = () => {
   return `<div class="view">
     <header class="topbar">
       <div><h1>${hello}!</h1><div class="sub">${fmtDate(todayISO())}, ${['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'][new Date().getDay()]}</div></div>
-      <button class="icon-btn glass" data-act="settings" aria-label="Настройки">${ic('sliders')}</button>
+      <div class="row" style="gap:8px">
+        <button class="icon-btn glass cloud-btn" data-act="cloud" aria-label="Облако">${ic('cloud')}<i class="cloud-dot ${window.BibikaSync ? window.BibikaSync.dot() : 'off'}"></i></button>
+        <button class="icon-btn glass" data-act="settings" aria-label="Настройки">${ic('sliders')}</button>
+      </div>
     </header>
 
     <section class="hero glass">
@@ -1371,6 +1378,7 @@ function openSettings() {
       </div>
       <div class="form-label">Данные</div>
       <div class="list glass">
+        <button class="item" data-act="cloud"><span class="cat-ico soft">${ic('cloud')}</span><div class="body"><div class="t">Облако и автокопии</div><div class="s">${window.BibikaSync && window.BibikaSync.user ? 'включено · ' + esc(window.BibikaSync.user.email || '') : 'данные сами сохраняются в облако'}</div></div>${ic('chev', 'chev')}</button>
         <button class="item" data-s="export"><span class="cat-ico soft">${ic('upload')}</span><div class="body"><div class="t">Сохранить копию</div><div class="s">файл с резервной копией всех записей</div></div></button>
         <label class="item" style="cursor:pointer"><span class="cat-ico soft">${ic('download')}</span><div class="body"><div class="t">Восстановить из копии</div><div class="s">загрузить .json файл</div></div><input type="file" accept="application/json,.json" data-s="import" hidden></label>
         <button class="item" data-s="csv"><span class="cat-ico soft">${ic('doc')}</span><div class="body"><div class="t">Таблица для Excel</div><div class="s">CSV со всеми тратами</div></div></button>
@@ -1397,7 +1405,7 @@ function openSettings() {
         if (s === 'export') exportJSON();
         if (s === 'csv') exportCSV();
         if (s === 'demo') { if (!S.entries.length || confirm('Заменить текущие записи примером?')) { loadDemo(); closeAllSheets(); } }
-        if (s === 'wipe') { if (confirm('Удалить ВСЕ записи? Это нельзя отменить. Сначала лучше сохранить копию.')) { const car = S.car; S = defaultState(); S.car = car; S.onboarded = true; save(); closeAllSheets(); render(); toast('Всё очищено'); } }
+        if (s === 'wipe') { if (confirm(window.BibikaSync && window.BibikaSync.user ? 'Удалить ВСЕ записи и на этом устройстве, и в облаке? Вернуть можно будет только из автокопии.' : 'Удалить ВСЕ записи? Это нельзя отменить. Сначала лучше сохранить копию.')) { if (window.BibikaSync) window.BibikaSync.allowMassDelete(); const car = S.car; S = defaultState(); S.car = car; S.onboarded = true; save(); closeAllSheets(); render(); toast('Всё очищено'); } }
       });
     }
   });
@@ -1443,7 +1451,8 @@ function openWelcome() {
       </div>
       <p class="tiny" style="margin:-4px 6px 14px">Двигатель написан в СТС и ПТС (графа «мощность»): 80, 102, 122 или 152 л.с.</p>
       <button class="btn block" id="wgo">Поехали! 🚗</button>
-      <button class="btn ghost block" id="wdemo" style="margin-top:10px">${ic('sparkle')} Сначала посмотреть на примере</button>`,
+      <button class="btn ghost block" id="wdemo" style="margin-top:10px">${ic('sparkle')} Сначала посмотреть на примере</button>
+      ${window.BibikaSync && window.BibikaSync.configured() ? `<button class="btn ghost block" id="wcloud" style="margin-top:10px">${ic('cloud')} У меня уже есть данные — войти</button>` : ''}`,
     onMount(sh) {
       const apply = () => {
         S.car.name = $('#wn', sh.el).value.trim() || 'Моя Октавия';
@@ -1453,6 +1462,7 @@ function openWelcome() {
       };
       $('#wgo', sh.el).onclick = () => { apply(); sh.close(); render(); toast('Готово! Нажми «+», чтобы добавить трату'); };
       $('#wdemo', sh.el).onclick = () => { apply(); sh.close(); loadDemo(); };
+      const wc = $('#wcloud', sh.el); if (wc) wc.onclick = () => { S.onboarded = true; save(); sh.close(); window.BibikaSync.open(); };
     },
     onClose() { if (!S.onboarded) { S.onboarded = true; save(); } }
   });
@@ -1460,6 +1470,7 @@ function openWelcome() {
 
 /* ================= Демо-данные ================= */
 function loadDemo() {
+  if (window.BibikaSync && window.BibikaSync.user) { toast('Пример нельзя загрузить, пока включено облако — он заменит настоящие записи'); return; }
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const pick = (a) => a[Math.floor(rnd() * a.length)];
   const E = []; const start = new Date(); start.setMonth(start.getMonth() - 13); start.setDate(3);
@@ -1533,6 +1544,7 @@ const ACTIONS = {
   tab: (v) => go(v),
   settings: () => openSettings(),
   mileage: () => openMileage(),
+  cloud: () => { if (window.BibikaSync) window.BibikaSync.open(); else toast('Облако не загрузилось — проверь интернет'); },
   demo: () => { if (!S.entries.length || confirm('Заменить текущие записи примером?')) loadDemo(); },
   quick: (v) => openEntryForm({ cat: v }),
   entry: (v) => openEntry(v),
@@ -1573,5 +1585,10 @@ load();
 render();
 if (!S.onboarded) setTimeout(openWelcome, 400);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__bibika = { S: () => S, loadDemo, render };
+window.__bibika = {
+  S: () => S, loadDemo, render, save, toast, openSheet, closeAllSheets, ic, esc, fmtDate, todayISO, plural, $,
+  replace(next) { S = Object.assign(defaultState(), next); S.car = Object.assign(defaultState().car, S.car); S.onboarded = true; },
+  localKey: STORE_KEY
+};
+window.dispatchEvent(new Event('bibika:ready'));
 })();

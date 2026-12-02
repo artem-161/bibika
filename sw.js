@@ -1,6 +1,6 @@
 /* Бибика — офлайн-кэш */
-const CACHE = 'bibika-v2';
-const ASSETS = ['./', 'index.html', 'css/app.css', 'js/data.js', 'js/app.js', 'manifest.webmanifest',
+const CACHE = 'bibika-v3';
+const ASSETS = ['./', 'index.html', 'css/app.css', 'js/data.js', 'js/app.js', 'js/sync.js', 'js/firebase-config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

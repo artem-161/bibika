@@ -431,3 +431,11 @@ h1, h2, h3, p { margin: 0; }
 .fuel-stats .label { font-size: 12px; color: var(--text-2); font-weight: 600; }
 .fuel-stats .v { font-size: 18px; font-weight: 800; letter-spacing: -.02em; margin-top: 2px; }
 .low-banner { background: rgba(211,59,59,.10); border: 1px solid rgba(211,59,59,.25); }
+
+/* ---------- облако ---------- */
+.cloud-btn { position: relative; }
+.cloud-dot { position: absolute; right: 8px; bottom: 9px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--glass-strong); background: var(--text-3); }
+.cloud-dot.ok { background: var(--good); }
+.cloud-dot.warn { background: var(--warn); }
+.cloud-dot.bad { background: var(--bad); }
+.cloud-dot.off { background: var(--text-3); opacity: .6; }
